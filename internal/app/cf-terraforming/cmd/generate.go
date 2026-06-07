@@ -1602,6 +1602,7 @@ func generateResources() func(cmd *cobra.Command, args []string) {
 	}
 }
 
+<<<<<<< Updated upstream
 func findOrInstallTerraform() (string, error) {
 	// Check if the user has provided an explicit path to the binary. This is the highest priority.
 	if execPath := viper.GetString("terraform-binary-path"); execPath != "" {
@@ -1611,6 +1612,152 @@ func findOrInstallTerraform() (string, error) {
 		// Quick check to ensure the file actually exists
 		if _, err := os.Stat(execPath); err != nil {
 			return "", fmt.Errorf("binary specified in 'terraform-binary-path' not found at %s: %w", execPath, err)
+=======
+func processCustomCasesV5(response *[]interface{}, resourceType string) {
+	resourceCount := len(*response)
+	switch resourceType {
+	case "cloudflare_zone_setting":
+		// Add setting_id and id required by v5.x provider
+		for i := 0; i < resourceCount; i++ {
+			// Get the id from the API response
+			id, ok := (*response)[i].(map[string]interface{})["id"]
+			if ok {
+				// Set the setting_id attribute to the id value
+				(*response)[i].(map[string]interface{})["setting_id"] = id
+				// Also set id to the same value
+				(*response)[i].(map[string]interface{})["id"] = id
+			}
+		}
+	case "cloudflare_managed_transforms":
+		// remap email and role_ids into the right structure and remove policies
+		for i := 0; i < resourceCount; i++ {
+			for j := range (*response)[i].(map[string]interface{})["managed_request_headers"].([]interface{}) {
+				delete((*response)[i].(map[string]interface{})["managed_request_headers"].([]interface{})[j].(map[string]interface{}), "has_conflict")
+			}
+			for j := range (*response)[i].(map[string]interface{})["managed_response_headers"].([]interface{}) {
+				delete((*response)[i].(map[string]interface{})["managed_response_headers"].([]interface{})[j].(map[string]interface{}), "has_conflict")
+			}
+		}
+	case "cloudflare_r2_bucket":
+		finalResponse := make([]interface{}, 0)
+		r := *response
+		for i := 0; i < resourceCount; i++ {
+			buckets := r[i].(map[string]interface{})["buckets"]
+			bucketObjects := make([]interface{}, len(buckets.([]interface{})))
+			for j := range buckets.([]interface{}) {
+				b := buckets.([]interface{})[j]
+				bucketObjects[j] = b
+			}
+			finalResponse = append(finalResponse, bucketObjects...)
+		}
+		*response = make([]interface{}, len(finalResponse))
+		for i := range finalResponse {
+			(*response)[i] = finalResponse[i]
+		}
+	case "cloudflare_account_member":
+		// remap email and role_ids into the right structure and remove policies
+		for i := 0; i < resourceCount; i++ {
+			delete((*response)[i].(map[string]interface{}), "policies")
+			(*response)[i].(map[string]interface{})["email"] = (*response)[i].(map[string]interface{})["user"].(map[string]interface{})["email"]
+			roleIDs := []string{}
+			for _, role := range (*response)[i].(map[string]interface{})["roles"].([]interface{}) {
+				roleIDs = append(roleIDs, role.(map[string]interface{})["id"].(string))
+			}
+			(*response)[i].(map[string]interface{})["roles"] = roleIDs
+		}
+	case "cloudflare_content_scanning_expression":
+		// wrap the response in 'body' for tf
+		for i := 0; i < resourceCount; i++ {
+			payload := (*response)[i].(map[string]interface{})["payload"]
+			(*response)[i].(map[string]interface{})["body"] = []interface{}{map[string]interface{}{
+				"payload": payload,
+			}}
+		}
+	case "cloudflare_zero_trust_device_default_profile_local_domain_fallback":
+		// wrap the response in 'domains' for tf
+		for i := 0; i < resourceCount; i++ {
+			do := make(map[string]interface{})
+			do["domains"] = []interface{}{(*response)[i]}
+			(*response)[i] = do
+		}
+	case "cloudflare_zero_trust_dex_test":
+		// remove the nesting under 'dex_test'
+		finalResponse := make([]interface{}, 0)
+		r := *response
+		for i := 0; i < resourceCount; i++ {
+			dexTests := r[i].(map[string]interface{})["dex_tests"]
+			dtObjects := make([]interface{}, len(dexTests.([]interface{})))
+			for j := range dexTests.([]interface{}) {
+				dt := dexTests.([]interface{})[j]
+				dtObjects[j] = dt
+			}
+			finalResponse = append(finalResponse, dtObjects...)
+		}
+		*response = make([]interface{}, len(finalResponse))
+		for i := range finalResponse {
+			(*response)[i] = finalResponse[i]
+		}
+	case "cloudflare_zero_trust_gateway_settings":
+		for i := 0; i < resourceCount; i++ {
+			settings, ok := (*response)[i].(map[string]interface{})["settings"]
+			if !ok {
+				return
+			}
+			customCert, ok := settings.(map[string]interface{})["custom_certificate"]
+			if ok {
+				delete(customCert.(map[string]interface{}), "binding_status")
+				delete(customCert.(map[string]interface{}), "expires_on")
+				delete(customCert.(map[string]interface{}), "updated_at")
+			}
+		}
+	case "cloudflare_page_rule":
+		for i := 0; i < resourceCount; i++ {
+			(*response)[i].(map[string]interface{})["target"] = (*response)[i].(map[string]interface{})["targets"].([]interface{})[0].(map[string]interface{})["constraint"].(map[string]interface{})["value"]
+			(*response)[i].(map[string]interface{})["actions"] = flattenAttrMap((*response)[i].(map[string]interface{})["actions"].([]interface{}))
+
+			// Have to remap the cache_ttl_by_status to conform to Terraform's more human-friendly structure.
+			if cache, ok := (*response)[i].(map[string]interface{})["actions"].(map[string]interface{})["cache_ttl_by_status"].(map[string]interface{}); ok {
+				cacheTtlByStatus := []map[string]interface{}{}
+
+				for codes, ttl := range cache {
+					if ttl == "no-cache" {
+						ttl = 0
+					} else if ttl == "no-store" {
+						ttl = -1
+					}
+					elem := map[string]interface{}{
+						"codes": codes,
+						"ttl":   ttl,
+					}
+
+					cacheTtlByStatus = append(cacheTtlByStatus, elem)
+				}
+
+				sort.SliceStable(cacheTtlByStatus, func(i int, j int) bool {
+					return cacheTtlByStatus[i]["codes"].(string) < cacheTtlByStatus[j]["codes"].(string)
+				})
+
+				(*response)[i].(map[string]interface{})["actions"].(map[string]interface{})["cache_ttl_by_status"] = cacheTtlByStatus
+			}
+
+			// Remap cache_key_fields.query_string.include & .exclude wildcards (not in an array) to the appropriate "ignore" field value in Terraform.
+			if c, ok := (*response)[i].(map[string]interface{})["actions"].(map[string]interface{})["cache_key_fields"].(map[string]interface{}); ok {
+				if s, sok := c["query_string"].(map[string]interface{})["include"].(string); sok && s == "*" {
+					(*response)[i].(map[string]interface{})["actions"].(map[string]interface{})["cache_key_fields"].(map[string]interface{})["query_string"].(map[string]interface{})["include"] = nil
+					(*response)[i].(map[string]interface{})["actions"].(map[string]interface{})["cache_key_fields"].(map[string]interface{})["query_string"].(map[string]interface{})["ignore"] = false
+				}
+				if s, sok := c["query_string"].(map[string]interface{})["exclude"].(string); sok && s == "*" {
+					(*response)[i].(map[string]interface{})["actions"].(map[string]interface{})["cache_key_fields"].(map[string]interface{})["query_string"].(map[string]interface{})["exclude"] = nil
+					(*response)[i].(map[string]interface{})["actions"].(map[string]interface{})["cache_key_fields"].(map[string]interface{})["query_string"].(map[string]interface{})["ignore"] = true
+				}
+			}
+		}
+	case "cloudflare_zero_trust_access_short_lived_certificate":
+		// map id under app_id
+		for i := 0; i < resourceCount; i++ {
+			appID := (*response)[i].(map[string]interface{})["id"]
+			(*response)[i].(map[string]interface{})["app_id"] = appID
+>>>>>>> Stashed changes
 		}
 		return execPath, nil
 	}

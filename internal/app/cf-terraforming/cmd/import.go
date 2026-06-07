@@ -156,11 +156,12 @@ func runImport() func(cmd *cobra.Command, args []string) {
 			log.Fatal(err)
 		}
 
-		_, providerVersion, err := tf.Version(context.Background(), true)
+		tfVersion, providerVersion, err := tf.Version(context.Background(), true)
 		if err != nil {
 			log.Fatalf("failed to retrieve terraform and provider version information: %s", err)
 		}
 
+<<<<<<< Updated upstream
 		var registryPath string
 		for provider := range providerVersion {
 			if strings.Contains(provider, "/cloudflare/cloudflare") {
@@ -181,6 +182,43 @@ func runImport() func(cmd *cobra.Command, args []string) {
 			"version":  providerVersionString,
 			"registry": registryPath,
 		}).Debug("detected provider")
+=======
+		// Debug information about Terraform and providers
+		log.WithFields(logrus.Fields{
+			"terraform_version": tfVersion.String(),
+		}).Debug("Terraform version")
+
+		log.Debug("Available providers:")
+		for provider, version := range providerVersion {
+			if version != nil {
+				log.WithFields(logrus.Fields{
+					"provider": provider,
+					"version": version.String(),
+				}).Debug("Provider found")
+			} else {
+				log.WithFields(logrus.Fields{
+					"provider": provider,
+				}).Debug("Provider found but version is nil")
+			}
+		}
+
+		// Check if the provider version exists before trying to access it
+		cloudflareProvider := providerRegistryHostname+"/cloudflare/cloudflare"
+		if version, exists := providerVersion[cloudflareProvider]; exists && version != nil {
+			providerVersionString = version.String()
+			log.WithFields(logrus.Fields{
+				"version": providerVersionString,
+			}).Debug("detected Cloudflare provider")
+		} else {
+			log.Error("Could not detect Cloudflare provider version")
+			if !exists {
+				log.Error("Cloudflare provider not found in the provider list")
+			} else if version == nil {
+				log.Error("Cloudflare provider found but version is nil")
+			}
+			log.Fatal("Unable to determine Cloudflare provider version. Please ensure you have run 'terraform init' in this directory and that the Cloudflare provider is properly configured in your Terraform files.")
+		}
+>>>>>>> Stashed changes
 
 		resourceIDsMap := make(map[string][]string)
 		var (
